@@ -1,817 +1,921 @@
-import React, { useState, useEffect, useRef } from 'react';
-
-// ข้อมูลหลักสำหรับการคำนวณแนวโน้มการลดน้ำหนักตามสัปดาห์ (%)
-// อ้างอิงจากข้อมูลทางคลินิก Asda Online Doctor & Clinical Trials (Max Dosage 7.2mg / 2.4mg)
-const placeboData = [
-  { w: 0, p: 0 },
-  { w: 4, p: -0.8 },
-  { w: 8, p: -1.5 },
-  { w: 12, p: -2.0 },
-  { w: 16, p: -2.3 },
-  { w: 20, p: -2.8 },
-  { w: 24, p: -3.3 },
-  { w: 32, p: -3.8 },
-  { w: 40, p: -4.0 },
-  { w: 48, p: -4.0 },
-  { w: 56, p: -4.0 },
-  { w: 64, p: -3.9 },
-  { w: 72, p: -2.4 }
-];
-
-const wegovy24Data = [
-  { w: 0, p: 0 },
-  { w: 4, p: -1.8 },
-  { w: 8, p: -3.5 },
-  { w: 12, p: -5.0 },
-  { w: 16, p: -7.0 },
-  { w: 20, p: -12.0 },
-  { w: 24, p: -13.5 },
-  { w: 32, p: -14.5 },
-  { w: 40, p: -15.5 },
-  { w: 48, p: -16.2 },
-  { w: 56, p: -16.8 },
-  { w: 64, p: -17.2 },
-  { w: 72, p: -17.5 }
-];
-
-const wegovy72Data = [
-  { w: 0, p: 0 },
-  { w: 4, p: -2.0 },   // weeks 1 to 4 – 2%
-  { w: 8, p: -4.0 },   // weeks 5 to 8 – 4%
-  { w: 12, p: -6.0 },  // weeks 9 to 12 – 6%
-  { w: 16, p: -8.0 },  // weeks 13 to 16 – 8%
-  { w: 20, p: -17.0 }, // weeks 17 to 21 – 17%
-  { w: 24, p: -18.2 },
-  { w: 32, p: -19.2 },
-  { w: 40, p: -19.8 },
-  { w: 48, p: -20.3 },
-  { w: 56, p: -20.6 },
-  { w: 64, p: -20.8 },
-  { w: 72, p: -21.0 }  // weeks 21+ – เฉลี่ย 21%
-];
-
-// ฟังก์ชันสำหรับหาค่าเปอร์เซ็นต์แบบ Linear Interpolation ตามแต่ละสัปดาห์
-const getInterpolatedValue = (week, dataset) => {
-  if (week <= 0) return 0;
-  if (week >= 72) return dataset[dataset.length - 1].p;
-  
-  // หาช่วงที่สัปดาห์ตกอยู่
-  for (let i = 0; i < dataset.length - 1; i++) {
-    const p1 = dataset[i];
-    const p2 = dataset[i + 1];
-    if (week >= p1.w && week <= p2.w) {
-      const ratio = (week - p1.w) / (p2.w - p1.w);
-      return p1.p + ratio * (p2.p - p1.p);
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Wegovy® Weight Loss Interactive Infographic</title>
+  <!-- นำเข้า Tailwind CSS ผ่าน CDN สำหรับสไตล์และสถาปัตยกรรม UI -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* ปรับแต่งความสวยงามของปุ่มสไลเดอร์ช่วงสัปดาห์ */
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #059669;
+      cursor: pointer;
+      transition: background .15s ease-in-out, transform .1s ease;
     }
-  }
-  return 0;
-};
-
-// ข้อมูลขนาดปริมาณยาตามช่วงสัปดาห์
-const getDoseInfo = (week) => {
-  if (week <= 4) {
-    return {
-      dose: "0.25 mg",
-      title: "ช่วงเริ่มต้นปรับตัว (สัปดาห์ที่ 1 - 4)",
-      desc: "ขนาดเริ่มต้นสำหรับเตรียมความพร้อมให้ร่างกายปรับคุ้นเคยกับตัวยา เพื่อลดความเสี่ยงของการเกิดอาการข้างเคียง เช่น อาการคลื่นไส้พะอืดพะอม",
-      tips: "เน้นทานอาหารมื้อย่อย ๆ หลีกเลี่ยงอาหารมันจัดหรือของทอดเพื่อบรรเทาอาการไม่สบายท้องที่อาจเกิดขึ้น"
-    };
-  } else if (week <= 8) {
-    return {
-      dose: "0.5 mg",
-      title: "ปรับเพิ่มระดับยา (สัปดาห์ที่ 5 - 8)",
-      desc: "ร่างกายเริ่มปรับตัวเข้ากับยาได้ดีขึ้น หมอจะพิจารณาปรับระดับเป็น 0.5mg เพื่อเพิ่มประสิทธิภาพในการควบคุมความหิวสะสม",
-      tips: "เริ่มสังเกตพฤติกรรมความอิ่มที่เกิดขึ้นเร็วขึ้น ลดความต้องการทานจุกจิกระหว่างวันลงอย่างเห็นได้ชัด"
-    };
-  } else if (week <= 12) {
-    return {
-      dose: "1.0 mg",
-      title: "สร้างโมเมนตัมการลดน้ำหนัก (สัปดาห์ที่ 9 - 12)",
-      desc: "ก้าวเข้าสู่อัตราการเร่งเผาผลาญและความรู้สึกอิ่มอย่างยั่งยืน การปรับยาในสัปดาห์นี้จะช่วยเพิ่มพลังคุมความหิวอย่างเด่นชัด",
-      tips: "ออกกำลังกายเน้นแรงต้าน (Weight Training) เบาๆ เพื่อรักษาความแข็งแรงของข้อต่อและกล้ามเนื้อไปพร้อมกับน้ำหนักที่ลดลง"
-    };
-  } else if (week <= 16) {
-    return {
-      dose: "1.7 mg",
-      title: "ผลลัพธ์ต่อเนื่องและสุขภาพดีขึ้น (สัปดาห์ที่ 13 - 16)",
-      desc: "ขนาดรักษาก่อนระดับสูงสุด ร่างกายจะรู้สึกเบาสบาย อาการเหนื่อยง่ายจากการรับน้ำหนักมากจะเริ่มทุเลาและเคลื่อนไหวคล่องตัวขึ้น",
-      tips: "ดื่มน้ำสะอาดวันละ 2 ลิตรเป็นอย่างน้อยเพื่อลดโอกาสในการเกิดอาการท้องผูกจากการทำงานที่ช้าลงของกระเพาะ"
-    };
-  } else if (week <= 21) {
-    return {
-      dose: "2.4 mg",
-      title: "เข้าสู่ขนาดยารักษามาตรฐาน (สัปดาห์ที่ 17 - 21)",
-      desc: "ขนาดการรักษามาตรฐานสูงสุดสำหรับผู้ป่วยส่วนใหญ่ (Maintenance Dose) ระดับยาจะคุมความหิวและตัดพฤติกรรมหิวโหยโหยหาอาหารหวานได้ดีเยี่ยม",
-      tips: "หากน้ำหนักเริ่มลดลงในเกณฑ์ที่พึงพอใจและอาการคงที่ สามารถหารือแพทย์เพื่อคงขนาดยานี้ต่อเนื่องได้"
-    };
-  } else {
-    return {
-      dose: "7.2 mg / 2.4 mg",
-      title: "ขนาดยาระดับสูงสุดเพื่อคงน้ำหนัก (สัปดาห์ที่ 22+ ขึ้นไป)",
-      desc: "ในการทดลองทางคลินิก (STEP Trial) เมื่อเพิ่มขนาดสู่ยาระดับสูงสุด 7.2 mg (หรือใช้ปริมาณเข็มตามคำสั่งแพทย์เฉพาะทาง) จะช่วยผลักดันขีดจำกัดให้ร่างกายสามารถสลายไขมันสะสมต่อเนื่องไปได้จนถึงสัปดาห์ที่ 72 จนลดเฉลี่ยได้ถึง 21%",
-      tips: "สำหรับผู้ที่คงระดับยา 2.4mg ต่อเนื่อง แม้ผลลัพธ์อาจต่างออกไปบ้าง แต่สถิติชี้ว่ายังสามารถช่วยลดน้ำหนักได้มากกว่า 15% ได้อย่างปลอดภัยหากคุมไลฟ์สไตล์ได้ดี"
-    };
-  }
-};
-
-// อัตราการแปลงหน่วย
-const convertWeight = (val, from, to) => {
-  if (!val) return 0;
-  let kgVal = val;
-  if (from === 'lbs') kgVal = val / 2.20462;
-  if (from === 'st') kgVal = val * 6.35029;
-  
-  if (to === 'kg') return parseFloat((kgVal).toFixed(1));
-  if (to === 'lbs') return parseFloat((kgVal * 2.20462).toFixed(1));
-  if (to === 'st') return parseFloat((kgVal / 6.35029).toFixed(1));
-  return val;
-};
-
-export default function App() {
-  const [unit, setUnit] = useState('kg'); // เริ่มต้นแบบกิโลกรัม
-  const [startWeight, setStartWeight] = useState(90); // น้ำหนักเริ่มต้นเฉลี่ย
-  const [targetWeight, setTargetWeight] = useState(71); // น้ำหนักเป้าหมายเริ่มต้น
-  const [currentWeek, setCurrentWeek] = useState(24);
-  const [activePlan, setActivePlan] = useState('wegovy72');
-  const [isPlaying, setIsPlaying] = useState(false);
-  const animationRef = useRef(null);
-
-  // ควบคุมการจำลองสัปดาห์อัตโนมัติ (Play/Pause)
-  useEffect(() => {
-    if (isPlaying) {
-      animationRef.current = setInterval(() => {
-        setCurrentWeek((prev) => {
-          if (prev >= 72) {
-            setIsPlaying(false);
-            return 72;
-          }
-          return prev + 1;
-        });
-      }, 150);
-    } else {
-      clearInterval(animationRef.current);
+    input[type="range"]::-webkit-slider-thumb:hover {
+      background: #047857;
+      transform: scale(1.1);
     }
-    return () => clearInterval(animationRef.current);
-  }, [isPlaying]);
-
-  // คำนวณเปอร์เซ็นต์การลดน้ำหนักของสัปดาห์ที่เลือกในแต่ละแผน
-  const placeboLossPercent = getInterpolatedValue(currentWeek, placeboData);
-  const wegovy24LossPercent = getInterpolatedValue(currentWeek, wegovy24Data);
-  const wegovy72LossPercent = getInterpolatedValue(currentWeek, wegovy72Data);
-
-  // เลือกใช้เปอร์เซ็นต์ตามแผนยาที่เปิดอยู่
-  const activeLossPercent = 
-    activePlan === 'placebo' ? placeboLossPercent : 
-    activePlan === 'wegovy24' ? wegovy24LossPercent : wegovy72LossPercent;
-
-  // คำนวณน้ำหนักปัจจุบันที่คาดว่าจะลดเหลือ
-  const currentEstWeight = Math.max(0, startWeight * (1 + activeLossPercent / 100));
-  const totalWeightLost = startWeight - currentEstWeight;
-  const progressToTarget = startWeight > targetWeight 
-    ? Math.min(100, Math.max(0, (totalWeightLost / (startWeight - targetWeight)) * 100))
-    : 100;
-
-  const activeDoseDetails = getDoseInfo(currentWeek);
-
-  // ข้อมูลสำหรับวาดเส้นใน SVG Chart
-  const generateSvgPath = (dataset) => {
-    return dataset.map((pt, index) => {
-      const x = (pt.w / 72) * 100; // แปลง 0-72 เป็น 0-100%
-      const y = (Math.abs(pt.p) / 25) * 100; // แปลง 0-25% เป็น 0-100%
-      return `${index === 0 ? 'M' : 'L'} ${x} ${y}`;
-    }).join(' ');
-  };
-
-  const placeboPath = generateSvgPath(placeboData);
-  const wegovy24Path = generateSvgPath(wegovy24Data);
-  const wegovy72Path = generateSvgPath(wegovy72Data);
-
-  // ฟังก์ชันสลับหน่วยน้ำหนักอย่างถูกต้อง
-  const handleUnitToggle = (selectedUnit) => {
-    if (selectedUnit === unit) return;
-    const convertedStart = convertWeight(startWeight, unit, selectedUnit);
-    const convertedTarget = convertWeight(targetWeight, unit, selectedUnit);
-    setStartWeight(convertedStart);
-    setTargetWeight(convertedTarget);
-    setUnit(selectedUnit);
-  };
-
-  // แนะนำค่าเป้าหมายที่เหมาะสมตามอัตราลดสูงสุด 21% ของน้ำหนักตัวจากการทดลอง
-  const handleAutoRecommendTarget = () => {
-    const recommended = parseFloat((startWeight * 0.79).toFixed(1));
-    setTargetWeight(recommended);
-  };
-
-  // ดึงค่าหน่วยอื่นเสริมเพื่อแสดงรายละเอียดเพิ่มเติม
-  const getSubDisplayValue = (weightValue) => {
-    if (unit === 'st') {
-      const kg = convertWeight(weightValue, 'st', 'kg');
-      const lbs = convertWeight(weightValue, 'st', 'lbs');
-      return `~ ${kg} kg / ${lbs} lbs`;
-    } else if (unit === 'lbs') {
-      const st = convertWeight(weightValue, 'lbs', 'st');
-      const kg = convertWeight(weightValue, 'lbs', 'kg');
-      return `~ ${st} st / ${kg} kg`;
-    } else {
-      const st = convertWeight(weightValue, 'kg', 'st');
-      const lbs = convertWeight(weightValue, 'kg', 'lbs');
-      return `~ ${st} st / ${lbs} lbs`;
+    .custom-transition {
+      transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
     }
-  };
+  </style>
+</head>
+<body class="bg-slate-50 font-sans text-slate-800 flex flex-col min-h-screen antialiased">
 
-  // ระบุระดับเป้าหมายที่ตรงตามระยะสัปดาห์ในปัจจุบัน
-  const getActiveMilestone = () => {
-    if (currentWeek <= 4) return 0;
-    if (currentWeek <= 8) return 1;
-    if (currentWeek <= 12) return 2;
-    if (currentWeek <= 16) return 3;
-    if (currentWeek <= 21) return 4;
-    return 5;
-  };
+  <!-- ส่วนหัวแอปพลิเคชัน (Header) โทนสีมรกตแบรนด์ Wegovy -->
+  <header class="bg-gradient-to-r from-emerald-800 via-teal-900 to-slate-900 text-white shadow-md border-b border-emerald-700">
+    <div class="max-w-6xl mx-auto px-4 py-6 md:py-8">
+      <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+        <div>
+          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800 mb-2 animate-pulse">
+            Clinical Trial Data (7.2mg / 2.4mg Study)
+          </span>
+          <h1 class="text-2xl md:text-3xl font-extrabold tracking-tight">
+            เครื่องจำลองและคำนวณแนวโน้มน้ำหนักตัว Wegovy®
+          </h1>
+          <p class="text-emerald-200 text-xs md:text-sm mt-1 max-w-2xl">
+            วางแผนและประเมินผลลัพธ์การลดน้ำหนักในแต่ละช่วงเวลา อ้างอิงสถิติเฉลี่ยจากกลุ่มทดลองทางคลินิก 72 สัปดาห์
+          </p>
+        </div>
+        
+        <!-- แถบเลือกปรับเปลี่ยนหน่วยน้ำหนัก -->
+        <div class="flex bg-slate-800/60 p-1.5 rounded-xl border border-slate-700/50 self-stretch md:self-auto gap-1">
+          <button id="unit-kg-btn" class="flex-1 md:flex-none px-3 py-1.5 text-xs font-bold rounded-lg transition uppercase bg-emerald-500 text-white shadow-sm">
+            กิโลกรัม
+          </button>
+          <button id="unit-lbs-btn" class="flex-1 md:flex-none px-3 py-1.5 text-xs font-bold rounded-lg transition uppercase text-slate-300 hover:bg-slate-800/50">
+            ปอนด์
+          </button>
+          <button id="unit-st-btn" class="flex-1 md:flex-none px-3 py-1.5 text-xs font-bold rounded-lg transition uppercase text-slate-300 hover:bg-slate-800/50">
+            สโตน
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
 
-  const activeMilestoneIndex = getActiveMilestone();
+  <!-- เนื้อหาหลัก (Main Layout Grid) -->
+  <main class="flex-1 max-w-6xl w-full mx-auto px-4 py-6 md:py-10 grid grid-cols-1 lg:grid-cols-12 gap-6 md:gap-8">
+    
+    <!-- ฝั่งควบคุมข้อมูลผู้ป่วย (Sidebar - คอลัมน์ 4/12) -->
+    <section class="lg:col-span-4 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 md:p-6 flex flex-col justify-between gap-6">
+      <div class="space-y-6">
+        <h2 class="text-lg font-bold text-slate-900 border-b border-slate-100 pb-3 flex items-center gap-2">
+          <!-- ไอคอนผู้ใช้ Profile SVG -->
+          <svg class="w-5 h-5 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+          </svg>
+          ข้อมูลและแผนของคุณ
+        </h2>
 
-  // คำนวณเปอร์เซ็นต์น้ำหนักในฝันเปรียบเทียบกับน้ำหนักเริ่มต้น
-  const targetReductionPercent = startWeight > 0 
-    ? ((startWeight - targetWeight) / startWeight) * 100 
-    : 0;
-
-  return (
-    <div className="min-h-screen bg-slate-50 font-sans text-slate-800 flex flex-col antialiased">
-      {/* ส่วนหัวของแอปพลิเคชัน */}
-      <header className="bg-gradient-to-r from-emerald-800 via-teal-900 to-slate-900 text-white shadow-md border-b border-emerald-700">
-        <div className="max-w-6xl mx-auto px-4 py-6 md:py-8">
-          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-            <div>
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800 mb-2 animate-pulse">
-                Clinical Trial Data (7.2mg / 2.4mg Study)
-              </span>
-              <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight">
-                เครื่องจำลองและคำนวณแนวโน้มน้ำหนักตัว Wegovy®
-              </h1>
-              <p className="text-emerald-200 text-xs md:text-sm mt-1 max-w-2xl">
-                วางแผนและประเมินผลลัพธ์การลดน้ำหนักในแต่ละช่วงเวลา อ้างอิงสถิติเฉลี่ยจากกลุ่มทดลองทางคลินิก 72 สัปดาห์
-              </p>
-            </div>
-            
-            {/* ตัวเลือกหน่วยน้ำหนัก 3 รูปแบบ (กิโลกรัม / ปอนด์ / สโตน) */}
-            <div className="flex bg-slate-800/60 p-1.5 rounded-xl border border-slate-700/50 self-stretch md:self-auto gap-1">
-              {['kg', 'lbs', 'st'].map((u) => (
-                <button 
-                  key={u}
-                  onClick={() => handleUnitToggle(u)} 
-                  className={`flex-1 md:flex-none px-3 py-1.5 text-xs font-bold rounded-lg transition uppercase ${unit === u ? 'bg-emerald-500 text-white shadow-sm' : 'text-slate-300 hover:bg-slate-800/50'}`}
-                >
-                  {u === 'kg' ? 'กิโลกรัม' : u === 'lbs' ? 'ปอนด์' : 'สโตน'}
-                </button>
-              ))}
-            </div>
+        <!-- ช่องน้ำหนักตัวเริ่มต้นก่อนรักษา -->
+        <div>
+          <div class="flex justify-between items-center mb-1">
+            <label class="block text-sm font-semibold text-slate-700">
+              น้ำหนักเริ่มต้นก่อนใช้ยา (<span class="unit-text">kg</span>)
+            </label>
+            <span id="start-weight-sub" class="text-[11px] text-slate-400 font-medium">~ 14.2 st / 200 lbs</span>
+          </div>
+          <div class="relative">
+            <input 
+              type="number" 
+              step="0.1"
+              id="start-weight-input"
+              class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-lg font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition"
+              value="90"
+            />
+            <span class="absolute right-4 top-3.5 text-slate-400 text-sm font-medium uppercase unit-text">kg</span>
           </div>
         </div>
-      </header>
 
-      {/* เนื้อหาหลักของหน้าเพจ */}
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-6 md:py-10 grid grid-cols-1 lg:grid-cols-12 gap-6 md:gap-8">
-        
-        {/* แผงควบคุมด้านข้าง - การตั้งค่าข้อมูลผู้ป่วย */}
-        <section className="lg:col-span-4 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 md:p-6 flex flex-col justify-between gap-6">
-          <div className="space-y-6">
-            <h2 className="text-lg font-bold text-slate-900 border-b border-slate-100 pb-3 flex items-center gap-2">
-              <svg className="w-5 h-5 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-              </svg>
-              ข้อมูลและแผนของคุณ
-            </h2>
-
-            {/* ส่วนกรอกน้ำหนักตัวเริ่มต้น */}
-            <div>
-              <div className="flex justify-between items-center mb-1">
-                <label className="block text-sm font-semibold text-slate-700">
-                  น้ำหนักเริ่มต้นก่อนใช้ยา ({unit})
-                </label>
-                <span className="text-[11px] text-slate-400 font-medium">
-                  {getSubDisplayValue(startWeight)}
-                </span>
-              </div>
-              <div className="relative">
-                <input 
-                  type="number" 
-                  step="0.1"
-                  value={startWeight || ''}
-                  onChange={(e) => setStartWeight(Math.max(0, parseFloat(e.target.value) || 0))}
-                  min="5"
-                  max="700"
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-lg font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition"
-                  placeholder="ป้อนน้ำหนักตัวของคุณ"
-                />
-                <span className="absolute right-4 top-3.5 text-slate-400 text-sm font-medium uppercase">{unit}</span>
-              </div>
-            </div>
-
-            {/* ส่วนกรอกน้ำหนักเป้าหมาย (น้ำหนักในฝัน) พร้อมแสดงผลเปอร์เซ็นต์ที่ลดลง */}
-            <div>
-              <div className="flex justify-between items-center mb-1">
-                <div className="flex items-center gap-1.5">
-                  <label className="text-sm font-semibold text-slate-700">
-                    เป้าหมายน้ำหนักในฝัน ({unit})
-                  </label>
-                </div>
-                <span className="text-[11px] text-slate-400 font-medium">
-                  {getSubDisplayValue(targetWeight)}
-                </span>
-              </div>
-              <div className="relative">
-                <input 
-                  type="number" 
-                  step="0.1"
-                  value={targetWeight || ''}
-                  onChange={(e) => setTargetWeight(Math.max(0, parseFloat(e.target.value) || 0))}
-                  min="5"
-                  max="600"
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-lg font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition"
-                  placeholder="เช่น 72"
-                />
-                <span className="absolute right-4 top-3.5 text-slate-400 text-sm font-medium uppercase">{unit}</span>
-              </div>
-
-              {/* ส่วนคำนวณและแสดงค่าเปอร์เซ็นต์ความก้าวหน้าสำหรับน้ำหนักในฝัน */}
-              <div className="mt-2.5 p-3 rounded-xl bg-emerald-50 border border-emerald-100/80 text-xs">
-                <div className="flex justify-between items-center text-slate-700">
-                  <span className="font-medium">เป้าหมายลดลงทั้งหมด:</span>
-                  <span className="font-extrabold text-emerald-700 text-sm">
-                    {targetReductionPercent > 0 ? `-${targetReductionPercent.toFixed(1)}%` : '0%'}
-                  </span>
-                </div>
-                <p className="text-[10px] text-slate-500 mt-1 leading-normal">
-                  {targetReductionPercent > 0 ? (
-                    targetReductionPercent <= 21.1 ? (
-                      `✓ สอดคล้องและมีโอกาสเป็นไปได้สูงตามเกณฑ์เฉลี่ยผลลัพธ์ของกลุ่มทดสอบ 7.2mg (-21%)`
-                    ) : (
-                      `⚠ ค่อนข้างสูงกว่าค่าเฉลี่ยทางคลินิกเฉลี่ย (-21%) แนะนำให้ปรึกษาแพทย์และจัดตารางเวทเทรนนิ่งอย่างจริงจัง`
-                    )
-                  ) : 'ป้อนเป้าหมายเพื่อตรวจประเมิน'}
-                </p>
-              </div>
-
-              <button 
-                onClick={handleAutoRecommendTarget}
-                className="mt-3 text-xs text-emerald-600 font-semibold hover:text-emerald-700 hover:underline flex items-center gap-1"
-              >
-                <span>💡 ใช้เป้าหมายแนะนำของงานวิจัยสูงสุด (ลดลง 21%)</span>
-              </button>
-            </div>
-
-            {/* ตัวเลือกเปรียบเทียบขนาดเข็มยา / แผนดูแล */}
-            <div>
-              <label className="block text-sm font-semibold text-slate-700 mb-3">
-                เลือกรูปแบบขนาดปริมาณยาเพื่อจำลอง
-              </label>
-              <div className="grid grid-cols-1 gap-2.5">
-                
-                {/* แผน Wegovy 7.2 mg */}
-                <button
-                  onClick={() => setActivePlan('wegovy72')}
-                  className={`w-full text-left p-3.5 rounded-xl border transition ${activePlan === 'wegovy72' ? 'bg-slate-900 text-white border-slate-900 shadow-md' : 'bg-white text-slate-700 hover:bg-slate-50 border-slate-200'}`}
-                >
-                  <div className="flex justify-between items-start">
-                    <div className="font-bold text-sm">ปริมาณยาสูงสุด Wegovy® 7.2mg</div>
-                    <span className={`text-xs px-2 py-0.5 rounded-md font-bold ${activePlan === 'wegovy72' ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-slate-700'}`}>-21.0%</span>
-                  </div>
-                  <p className={`text-xs mt-1 leading-relaxed ${activePlan === 'wegovy72' ? 'text-slate-300' : 'text-slate-500'}`}>
-                    แผนเพิ่มขนาดรักษาสูงสุดเฉลี่ยเพื่อผลสูงสุด เหมาะสำหรับการศึกษาความก้าวหน้าระยะยาว 72 สัปดาห์
-                  </p>
-                </button>
-
-                {/* แผน Wegovy 2.4 mg */}
-                <button
-                  onClick={() => setActivePlan('wegovy24')}
-                  className={`w-full text-left p-3.5 rounded-xl border transition ${activePlan === 'wegovy24' ? 'bg-emerald-50 text-emerald-900 border-emerald-400 shadow-sm' : 'bg-white text-slate-700 hover:bg-slate-50 border-slate-200'}`}
-                >
-                  <div className="flex justify-between items-start">
-                    <div className="font-bold text-sm text-emerald-950">ขนาดปกติ Wegovy® 2.4mg</div>
-                    <span className="text-xs px-2 py-0.5 rounded-md font-bold bg-emerald-100 text-emerald-800">-17.5%</span>
-                  </div>
-                  <p className="text-xs text-emerald-700 mt-1 leading-relaxed">
-                    ขนาดยาพยุงมาตรฐานเพื่อรักษาในชีวิตประจำวันทั่วไป ไม่ต้องการเร่งความเข้มข้นสูงสุด
-                  </p>
-                </button>
-
-                {/* แผน Placebo */}
-                <button
-                  onClick={() => setActivePlan('placebo')}
-                  className={`w-full text-left p-3.5 rounded-xl border transition ${activePlan === 'placebo' ? 'bg-amber-50 text-amber-900 border-amber-400' : 'bg-white text-slate-700 hover:bg-slate-50 border-slate-200'}`}
-                >
-                  <div className="flex justify-between items-start">
-                    <div className="font-bold text-sm text-amber-950">กลุ่มไม่ได้ยาจริง (Placebo)</div>
-                    <span className="text-xs px-2 py-0.5 rounded-md font-bold bg-amber-100 text-amber-800">-2.4%</span>
-                  </div>
-                  <p className="text-xs text-amber-700 mt-1 leading-relaxed">
-                    ปรับเปลี่ยนเฉพาะอาหารและคาร์ดิโอโดยไม่พึ่งพาตัวยาจริงในการทดลอง
-                  </p>
-                </button>
-
-              </div>
-            </div>
+        <!-- ช่องเป้าหมายน้ำหนักในฝัน (Target Weight) -->
+        <div>
+          <div class="flex justify-between items-center mb-1">
+            <label class="text-sm font-semibold text-slate-700">
+              เป้าหมายน้ำหนักในฝัน (<span class="unit-text">kg</span>)
+            </label>
+            <span id="target-weight-sub" class="text-[11px] text-slate-400 font-medium">~ 11 st / 154 lbs</span>
+          </div>
+          <div class="relative">
+            <input 
+              type="number" 
+              step="0.1"
+              id="target-weight-input"
+              class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-lg font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition"
+              value="71"
+            />
+            <span class="absolute right-4 top-3.5 text-slate-400 text-sm font-medium uppercase unit-text">kg</span>
           </div>
 
-          {/* สรุปแผนเบื้องต้น */}
-          <div className="mt-6 pt-5 border-t border-slate-100 text-center">
-            <p className="text-xs text-slate-400">
-              *สถิติอ้างอิงเฉลี่ยจากกลุ่มผู้ป่วยที่ทำควบคู่กับการควบคุมสารอาหาร แคลอรี่ต่ำ และจัดวินัยตารางเวลาการออกกำลังกาย
+          <!-- ส่วนแสดงสถิติ % ที่ตั้งเป้าหมายลดลงจริง -->
+          <div class="mt-2.5 p-3 rounded-xl bg-emerald-50 border border-emerald-100 text-xs">
+            <div class="flex justify-between items-center text-slate-700">
+              <span class="font-medium">เป้าหมายลดลงทั้งหมด:</span>
+              <span id="target-reduction-percent" class="font-extrabold text-emerald-700 text-sm">-21.1%</span>
+            </div>
+            <p id="target-reduction-desc" class="text-[10px] text-slate-500 mt-1 leading-normal">
+              เป้าหมายนี้สอดคล้องและมีโอกาสเป็นไปได้สูงตามเกณฑ์เฉลี่ยผลลัพธ์ของกลุ่มทดสอบ 7.2mg (-21%)
             </p>
           </div>
-        </section>
 
-        {/* ส่วนแสดงผลกราฟและการสไลด์โต้ตอบ */}
-        <section className="lg:col-span-8 flex flex-col gap-6">
-          
-          {/* ข้อมูลสรุปผลการลดน้ำหนักแบบเรียลไทม์ */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 md:p-6 grid grid-cols-1 sm:grid-cols-3 gap-6">
-            
-            {/* กล่องคาดการณ์น้ำหนักปัจจุบัน */}
-            <div className="flex flex-col justify-center border-b sm:border-b-0 sm:border-r border-slate-100 pb-4 sm:pb-0 sm:pr-4">
-              <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-                น้ำหนักคาดการณ์เฉลี่ย
-              </span>
-              <div className="flex items-baseline gap-1 mt-1">
-                <span className="text-3xl font-extrabold text-slate-900 transition-all duration-300">
-                  {currentEstWeight.toFixed(1)}
-                </span>
-                <span className="text-sm font-semibold text-slate-500 uppercase">{unit}</span>
+          <button 
+            id="recommend-target-btn"
+            class="mt-3 text-xs text-emerald-600 font-semibold hover:text-emerald-700 hover:underline flex items-center gap-1"
+          >
+            <span>💡 ใช้เป้าหมายแนะนำของงานวิจัยสูงสุด (ลดลง 21%)</span>
+          </button>
+        </div>
+
+        <!-- ตัวเลือกเปรียบเทียบขนาดเข็มยา / แผนดูแล -->
+        <div>
+          <label class="block text-sm font-semibold text-slate-700 mb-3">
+            เลือกรูปแบบขนาดปริมาณยาเพื่อจำลอง
+          </label>
+          <div class="grid grid-cols-1 gap-2.5">
+            <!-- ปุ่มตัวเลือก Wegovy 7.2mg (ยาสูงสุด) -->
+            <button
+              id="plan-wegovy72-btn"
+              class="w-full text-left p-3.5 rounded-xl border transition bg-slate-900 text-white border-slate-900 shadow-md"
+            >
+              <div class="flex justify-between items-start">
+                <div class="font-bold text-sm">ปริมาณยาสูงสุด Wegovy® 7.2mg</div>
+                <span class="text-xs px-2 py-0.5 rounded-md font-bold bg-emerald-500 text-white">-21.0%</span>
               </div>
-              <p className="text-xs text-emerald-600 mt-1 font-medium">
-                ณ สัปดาห์ที่ {currentWeek} (ลดไป {Math.abs(activeLossPercent).toFixed(1)}%)
+              <p class="text-xs mt-1 leading-relaxed text-slate-300">
+                แผนเพิ่มขนาดรักษาสูงสุดเฉลี่ยเพื่อผลสูงสุด เหมาะสำหรับการศึกษาความก้าวหน้าระยะยาว 72 สัปดาห์
               </p>
-            </div>
+            </button>
 
-            {/* กล่องน้ำหนักที่ลดลงสะสม */}
-            <div className="flex flex-col justify-center border-b sm:border-b-0 sm:border-r border-slate-100 pb-4 sm:pb-0 sm:pr-4">
-              <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-                น้ำหนักที่สลายไปแล้ว
-              </span>
-              <div className="flex items-baseline gap-1 mt-1">
-                <span className="text-3xl font-extrabold text-emerald-600">
-                  -{totalWeightLost.toFixed(1)}
-                </span>
-                <span className="text-sm font-semibold text-emerald-600 uppercase">{unit}</span>
+            <!-- ปุ่มตัวเลือก Wegovy 2.4mg (ขนาดมาตรฐาน) -->
+            <button
+              id="plan-wegovy24-btn"
+              class="w-full text-left p-3.5 rounded-xl border transition bg-white text-slate-700 hover:bg-slate-50 border-slate-200"
+            >
+              <div class="flex justify-between items-start">
+                <div class="font-bold text-sm text-emerald-950">ขนาดปกติ Wegovy® 2.4mg</div>
+                <span class="text-xs px-2 py-0.5 rounded-md font-bold bg-emerald-100 text-emerald-800">-17.5%</span>
               </div>
-              <p className="text-xs text-slate-400 mt-1">
-                อิงจากน้ำหนักเริ่มเดิม {startWeight} {unit}
+              <p class="text-xs text-emerald-700 mt-1 leading-relaxed">
+                ขนาดยาพยุงมาตรฐานเพื่อรักษาในชีวิตประจำวันทั่วไป ไม่ต้องการเร่งความเข้มข้นสูงสุด
               </p>
-            </div>
+            </button>
 
-            {/* เปรียบเทียบเป้าหมายการลดน้ำหนัก */}
-            <div className="flex flex-col justify-center">
-              <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-                เปรียบเทียบกับเป้าหมาย
-              </span>
-              <div className="flex items-baseline gap-1 mt-1">
-                <span className="text-3xl font-extrabold text-slate-800">
-                  {progressToTarget.toFixed(0)}%
-                </span>
+            <!-- ปุ่มตัวเลือก กลุ่มยาหลอก (Placebo) -->
+            <button
+              id="plan-placebo-btn"
+              class="w-full text-left p-3.5 rounded-xl border transition bg-white text-slate-700 hover:bg-slate-50 border-slate-200"
+            >
+              <div class="flex justify-between items-start">
+                <div class="font-bold text-sm text-amber-950">กลุ่มไม่ได้ยาจริง (Placebo)</div>
+                <span class="text-xs px-2 py-0.5 rounded-md font-bold bg-amber-100 text-amber-800">-2.4%</span>
               </div>
-              
-              {/* แถบหลอดแก้วแสดงความก้าวหน้า */}
-              <div className="w-full bg-slate-100 rounded-full h-2 mt-2 overflow-hidden">
-                <div 
-                  className="bg-gradient-to-r from-emerald-400 to-emerald-600 h-2 rounded-full transition-all duration-300" 
-                  style={{ width: `${progressToTarget}%` }}
-                />
-              </div>
-            </div>
-
-          </div>
-
-          {/* สไลเดอร์สัปดาห์และความก้าวหน้าแบบไทม์ไลน์ตามช่วง % จากต้นฉบับอย่างเป็นทางการ */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 md:p-6">
-            <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-3">
-              🎯 อัตราการลดน้ำหนักเฉลี่ยตามเป้าหมาย (Average Weight Loss Milestones)
-            </h3>
-            
-            <div className="grid grid-cols-2 md:grid-cols-6 gap-2 mb-6 text-center">
-              {[
-                { title: "สัปดาห์ 1-4", loss: "2%", index: 0 },
-                { title: "สัปดาห์ 5-8", loss: "4%", index: 1 },
-                { title: "สัปดาห์ 9-12", loss: "6%", index: 2 },
-                { title: "สัปดาห์ 13-16", loss: "8%", index: 3 },
-                { title: "สัปดาห์ 17-21", loss: "17%", index: 4 },
-                { title: "สัปดาห์ 21+", loss: "21%", index: 5 },
-              ].map((step, i) => (
-                <div 
-                  key={i}
-                  className={`p-2.5 rounded-xl border transition-all duration-300 ${activeMilestoneIndex === step.index ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm scale-105' : 'bg-slate-50 border-slate-200 text-slate-600'}`}
-                >
-                  <div className="text-[10px] font-bold opacity-80">{step.title}</div>
-                  <div className="text-lg font-black mt-0.5">-{step.loss}</div>
-                </div>
-              ))}
-            </div>
-
-            {/* ส่วนสไลเดอร์และปุ่ม Play */}
-            <div className="bg-slate-50 rounded-xl p-4 border border-slate-100 flex flex-col md:flex-row items-center gap-4">
-              <button
-                onClick={() => setIsPlaying(!isPlaying)}
-                className={`flex items-center gap-2 px-5 py-2.5 rounded-lg font-bold text-sm shadow-sm transition self-stretch md:self-auto justify-center ${isPlaying ? 'bg-rose-500 text-white hover:bg-rose-600' : 'bg-emerald-600 text-white hover:bg-emerald-700'}`}
-              >
-                {isPlaying ? (
-                  <>
-                    <svg className="w-4 h-4 fill-current animate-spin" viewBox="0 0 24 24">
-                      <rect x="6" y="4" width="4" height="16" />
-                      <rect x="14" y="4" width="4" height="16" />
-                    </svg>
-                    หยุดจำลองเวลา
-                  </>
-                ) : (
-                  <>
-                    <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24">
-                      <path d="M8 5v14l11-7z" />
-                    </svg>
-                    จำลองแนวโน้มสัปดาห์
-                  </>
-                )}
-              </button>
-
-              <div className="flex-1 w-full flex items-center gap-3">
-                <input 
-                  type="range" 
-                  min="0" 
-                  max="72" 
-                  value={currentWeek} 
-                  onChange={(e) => {
-                    setCurrentWeek(parseInt(e.target.value));
-                    setIsPlaying(false);
-                  }}
-                  className="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-emerald-600 focus:outline-none"
-                />
-                <span className="text-sm font-extrabold text-emerald-800 bg-emerald-100/70 px-3 py-1.5 rounded-lg border border-emerald-200 min-w-[100px] text-center">
-                  สัปดาห์ที่ {currentWeek}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* กล่องชาร์ตกราฟ SVG แสดงผลการทดสอบคลินิก */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 md:p-6">
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-6">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">
-                  เปรียบเทียบเส้นกราฟจากกลุ่มทดสอบทางคลินิก (STEP Trial)
-                </h3>
-                <p className="text-xs text-slate-500">
-                  คลิกที่สัปดาห์บนจุดกราฟโดยตรง หรือลากแท่งควบคุมเพื่อเปรียบเทียบ
-                </p>
-              </div>
-
-              {/* ป้ายคำอธิบายเส้นกราฟ */}
-              <div className="flex flex-wrap gap-x-4 gap-y-1.5">
-                <div className="flex items-center gap-1.5 text-xs font-medium">
-                  <span className="w-3 h-3 rounded bg-amber-500 inline-block"></span>
-                  <span className="text-slate-600">Placebo (-2.4%)</span>
-                </div>
-                <div className="flex items-center gap-1.5 text-xs font-medium">
-                  <span className="w-3 h-3 rounded bg-emerald-500 inline-block"></span>
-                  <span className="text-slate-600">2.4mg (-17.5%)</span>
-                </div>
-                <div className="flex items-center gap-1.5 text-xs font-medium">
-                  <span className="w-3 h-3 rounded bg-slate-900 inline-block"></span>
-                  <span className="text-slate-600">7.2mg (-21.0%)</span>
-                </div>
-              </div>
-            </div>
-
-            {/* ส่วน SVG Chart */}
-            <div className="relative h-[250px] w-full mt-4 select-none">
-              
-              {/* แถบพื้นหลังลายตาราง */}
-              <div className="absolute inset-0 flex flex-col justify-between pointer-events-none">
-                {[0, 5, 10, 15, 20, 25].map((gridPercent) => (
-                  <div key={gridPercent} className="w-full flex items-center gap-2 border-b border-slate-100 last:border-0 h-0">
-                    <span className="text-[10px] text-slate-400 font-semibold w-8 text-right">-{gridPercent}%</span>
-                    <div className="flex-1 border-t border-slate-100"></div>
-                  </div>
-                ))}
-              </div>
-
-              {/* พื้นที่แกนตั้งสัปดาห์และแนวเส้นกราฟ */}
-              <svg 
-                className="absolute inset-0 w-full h-full pt-1.5 pb-2 pl-10 pr-4 cursor-pointer"
-                viewBox="0 0 100 100" 
-                preserveAspectRatio="none"
-                onClick={(e) => {
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  const clickX = e.clientX - rect.left - 40; // ลบระยะแกนซ้าย
-                  const relativeX = Math.max(0, Math.min(1, clickX / (rect.width - 56)));
-                  setCurrentWeek(Math.round(relativeX * 72));
-                }}
-              >
-                {/* วาดเส้นกราฟ Placebo (เหลือง) */}
-                <path 
-                  d={placeboPath} 
-                  fill="none" 
-                  stroke="#F59E0B" 
-                  strokeWidth={activePlan === 'placebo' ? 2 : 1}
-                  strokeOpacity={activePlan === 'placebo' ? 1 : 0.4}
-                  className="transition-all duration-300"
-                />
-
-                {/* วาดเส้นกราฟ Wegovy 2.4mg (เขียว) */}
-                <path 
-                  d={wegovy24Path} 
-                  fill="none" 
-                  stroke="#10B981" 
-                  strokeWidth={activePlan === 'wegovy24' ? 2 : 1}
-                  strokeOpacity={activePlan === 'wegovy24' ? 1 : 0.4}
-                  className="transition-all duration-300"
-                />
-
-                {/* วาดเส้นกราฟ Wegovy 7.2mg (น้ำเงินเข้ม/ดำ) */}
-                <path 
-                  d={wegovy72Path} 
-                  fill="none" 
-                  stroke="#0F172A" 
-                  strokeWidth={activePlan === 'wegovy72' ? 2.2 : 1}
-                  strokeOpacity={activePlan === 'wegovy72' ? 1 : 0.4}
-                  className="transition-all duration-300"
-                />
-
-                {/* เส้นแนวตั้งระบุสัปดาห์ที่กำลังเลือกสแกน */}
-                <line 
-                  x1={(currentWeek / 72) * 100} 
-                  y1={0} 
-                  x2={(currentWeek / 72) * 100} 
-                  y2={100} 
-                  stroke="#10B981" 
-                  strokeWidth={0.5} 
-                  strokeDasharray="1.5 1.5"
-                />
-
-                {/* จุดเรืองแสงไฮไลท์จุดสัปดาห์ปัจจุบันของแผนที่เลือก */}
-                <circle 
-                  cx={(currentWeek / 72) * 100} 
-                  cy={(Math.abs(activeLossPercent) / 25) * 100} 
-                  r={2.5} 
-                  fill={activePlan === 'placebo' ? '#F59E0B' : activePlan === 'wegovy24' ? '#10B981' : '#0F172A'}
-                  stroke="#FFF"
-                  strokeWidth={0.7}
-                  className="animate-pulse"
-                />
-              </svg>
-
-              {/* ป้ายคำแนะนำด้านล่างสุดของตัวเลือกสัปดาห์ */}
-              <div className="absolute bottom-0 inset-x-0 pl-10 pr-4 flex justify-between pointer-events-none text-[10px] text-slate-400 font-bold">
-                <span>สัปดาห์ 0</span>
-                <span>สัปดาห์ 16</span>
-                <span>สัปดาห์ 32</span>
-                <span>สัปดาห์ 48</span>
-                <span>สัปดาห์ 64</span>
-                <span>สัปดาห์ 72</span>
-              </div>
-
-            </div>
-          </div>
-
-          {/* สแกนข้อมูลปริมาณยาและสุขภาพตามขนาดสัปดาห์ที่ผู้ป่วยควรรู้ */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 md:p-6 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
-            
-            {/* กราฟิกภาพจำลองเข็มฉีดยา/Dose */}
-            <div className="md:col-span-4 flex flex-col items-center justify-center p-4 bg-slate-50 rounded-xl border border-slate-100 relative overflow-hidden">
-              <span className="text-[10px] font-extrabold uppercase tracking-wide text-slate-400 mb-2">
-                ขนาดเข็มยาที่รับในสัปดาห์นี้
-              </span>
-              <div className="w-16 h-16 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-800 mb-2 relative z-10">
-                <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z" />
-                </svg>
-              </div>
-              <span className="text-2xl font-black text-slate-800 relative z-10">
-                {activeDoseDetails.dose}
-              </span>
-              <span className="text-xs font-semibold text-emerald-600 mt-1 relative z-10">
-                สัปดาห์ละ 1 ครั้ง
-              </span>
-              
-              {/* แถบสีพื้นหลังแผ่วๆ */}
-              <div className="absolute top-0 right-0 w-24 h-24 bg-emerald-50 rounded-full filter blur-xl transform translate-x-8 -translate-y-8 opacity-70"></div>
-            </div>
-
-            {/* ข้อความอธิบายสถานการณ์ตามสัปดาห์ */}
-            <div className="md:col-span-8 space-y-3">
-              <h4 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block"></span>
-                {activeDoseDetails.title}
-              </h4>
-              <p className="text-sm text-slate-600 leading-relaxed">
-                {activeDoseDetails.desc}
+              <p class="text-xs text-slate-500 mt-1 leading-relaxed">
+                ปรับเปลี่ยนเฉพาะอาหารและคาร์ดิโอโดยไม่พึ่งพาตัวยาจริงในการทดลอง
               </p>
-              
-              <div className="p-3 bg-emerald-50/50 rounded-xl border border-emerald-100/50 flex items-start gap-2.5">
-                <svg className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
-                </svg>
-                <div className="text-xs text-slate-700 leading-relaxed">
-                  <strong className="font-bold text-emerald-800">เปรียบเทียบผลลัพธ์ของกลุ่มการฉีดจริง: </strong>
-                  ผู้เข้าร่วมกลุ่มที่ได้รับยาจริงจะมีแนวโน้มความหิวสงบ อิ่มเร็วขึ้นอย่างมีเสถียรภาพมากกว่ากลุ่มไม่ใช้ยาอย่างชัดเจน
-                </div>
-              </div>
-            </div>
-
-          </div>
-
-          {/* กล่องหมายเหตุสำคัญและคำชี้แจงทางการแพทย์ */}
-          <div className="bg-amber-50 rounded-2xl border border-amber-200 p-5 md:p-6 space-y-4">
-            <h4 className="text-base font-bold text-amber-900 flex items-center gap-2">
-              <svg className="w-5 h-5 text-amber-700 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-              </svg>
-              ข้อควรทราบเกี่ยวกับการรักษาและขนาดของตัวยา
-            </h4>
-            
-            <div className="text-xs text-amber-800 space-y-2.5 leading-relaxed">
-              <p>
-                <strong>⚠️ การเปลี่ยนแปลงปริมาณยา (Dosage):</strong> สถิติประสิทธิภาพสูงเฉลี่ย 21% ในคู่มือและแอปจำลองนี้ รวบรวมข้อมูลจากการทดสอบทดลองทางคลินิกที่ผู้ป่วย<strong>ค่อยๆ ไต่ระดับปรับเพิ่มจนถึงขนาดยาสูงสุด 7.2mg </strong>
-              </p>
-              <p>
-                หากแพทย์ประเมินให้คุณใช้ระดับเข็มที่ต่ำกว่า (เช่น แผนประคับประคอง 2.4mg ตลอดช่วง) ตัวเลขบนกราฟของคุณอาจแตกต่างไปจากนี้ แต่นั่น<strong>ไม่ได้หมายความว่าคุณจะไม่สามารถบรรลุเป้าหมายที่ลด 15% หรือมากกว่านั้นได้</strong>
-              </p>
-              <p>
-                <strong>🥗 กุญแจสู่ผลลัพธ์ที่ดีที่สุด (Lifestyle Changes):</strong> ผู้ป่วยที่มีพัฒนาการที่ดีในการทดลองนี้ ล้วนมีการปฏิบัติตนตามแผนลดแคลอรี่ ควบคุมอาหารอย่างสมดุล และออกกำลังกายสม่ำเสมอ ทางทีมแพทย์แนะนำอย่างยิ่งให้ปรับพฤติกรรมชีวิตในระยะยาว ซึ่งเป็นวินัยที่ดีที่สุดในการพยุงหุ่นหลังสิ้นสุดโปรแกรมยา
-              </p>
-            </div>
-          </div>
-
-          {/* ข้อมูลคำแนะนำออกกำลังกาย เน้น "Weight Training" สำหรับผู้ใช้ Wegovy */}
-          <div className="bg-slate-900 text-white rounded-2xl shadow-md p-6 grid grid-cols-1 md:grid-cols-2 gap-6 border border-slate-800">
-            <div>
-              <h4 className="text-md font-bold text-emerald-400 mb-3 flex items-center gap-2">
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
-                </svg>
-                ทำไมต้องเน้น Weight Training ร่วมกับ Wegovy®?
-              </h4>
-              <p className="text-xs text-slate-300 leading-relaxed mb-4">
-                เมื่อน้ำหนักลดลงอย่างรวดเร็ว ร่างกายมีโอกาสดึงสลายเนื้อเยื่อโปรตีนในกล้ามเนื้อมาใช้เป็นพลังงาน การเล่นเวทเทรนนิ่งจึงเป็นสิ่งสำคัญที่สุด:
-              </p>
-              <ul className="space-y-2 text-xs text-slate-300">
-                <li className="flex items-start gap-2">
-                  <span className="text-emerald-400 font-bold">•</span>
-                  <span><strong>รักษาระบบเผาผลาญ (Metabolism Protection):</strong> การรักษามวลกล้ามเนื้อจะช่วยป้องกันสภาวะระบบเผาผลาญพัง ป้องกันการโยโย่ในอนาคต</span>
-                </li>
-                <li className="flex items-start gap-2">
-                  <span className="text-emerald-400 font-bold">•</span>
-                  <span><strong>รูปร่างกระชับ ไม่ย้วย (Tone & Tighten):</strong> ช่วยให้ผิวตึงและกระชับสัดส่วน ผิวไม่หย่อนคล้อยเมื่อไขมันสะสมใต้ผิวหนังสลายไปอย่างรวดเร็ว</span>
-                </li>
-                <li className="flex items-start gap-2">
-                  <span className="text-emerald-400 font-bold">•</span>
-                  <span><strong>ความแข็งแรงของกระดูก:</strong> กระตุ้นแรงต้านต่อข้อต่อ ช่วยเพิ่มความแข็งแกร่งของมวลกระดูกในระยะยาว</span>
-                </li>
-              </ul>
-            </div>
-
-            <div>
-              <h4 className="text-md font-bold text-emerald-400 mb-3 flex items-center gap-2">
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
-                </svg>
-                คำแนะนำและตารางซ้อมที่เหมาะสม
-              </h4>
-              <p className="text-xs text-slate-300 leading-relaxed mb-3">
-                ซ้อมอย่างน้อย 3 วันต่อสัปดาห์ (วันเว้นวัน) เน้นกล้ามเนื้อมัดใหญ่เพื่อให้ร่างกายฟิตอย่างมีคุณภาพ:
-              </p>
-              
-              <div className="space-y-2.5 text-xs">
-                <div className="p-3 bg-slate-800 rounded-xl border border-slate-700">
-                  <span className="block font-bold text-emerald-400 mb-0.5">🏋️‍♂️ ท่าซ้อมหลักเน้นกล้ามเนื้อมัดใหญ่ (Full-body)</span>
-                  <span className="block text-slate-300">
-                    เล่นท่าสควอช (Squats), ดันพื้น (Push-ups หรือ Bench Press), และท่าโหนหรือดึงข้อ (Rows) ท่าละ 3 เซ็ต เซ็ตละ 10-12 ครั้ง
-                  </span>
-                </div>
-                <div className="p-3 bg-slate-800 rounded-xl border border-slate-700">
-                  <span className="block font-bold text-emerald-400 mb-0.5">🔄 ค่อยๆ เพิ่มความท้าทาย (Progressive Overload)</span>
-                  <span className="block text-slate-300">
-                    เมื่อร่างกายปรับชิน ค่อยๆ เพิ่มน้ำหนักดัมเบลขึ้นทีละนิด หรือเกร็งกล้ามเนื้อให้นิ่งขึ้น เพื่อสร้างมวลกล้ามเนื้อให้ได้ประสิทธิภาพสูงสุด
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-        </section>
-
-      </main>
-
-      {/* แถบแสดงข้อตกลงและสิทธิ์ท้ายเพจ */}
-      <footer className="bg-slate-100 border-t border-slate-200 mt-10">
-        <div className="max-w-6xl mx-auto px-4 py-6 flex flex-col sm:flex-row justify-between items-center gap-4 text-xs text-slate-500">
-          <p>© 2026 ASDA Weight Loss Companion Interactive Tool. พัฒนาขึ้นโดยอ้างอิงข้อมูลทางสถิติและคลินิกการลดน้ำหนัก</p>
-          <div className="flex gap-4">
-            <a href="https://onlinedoctor.asda.com/uk/wegovy-weight-loss-timeline-week-by-week.html" target="_blank" rel="noreferrer" className="hover:text-emerald-600 underline">
-              ดูต้นฉบับข้อมูล Asda
-            </a>
-            <span>•</span>
-            <span className="text-slate-400">ตัวคำนวณจำลองนี้ไม่สามารถทดแทนการปรึกษาแพทย์โดยตรง</span>
+            </button>
           </div>
         </div>
-      </footer>
+      </div>
+
+      <div class="mt-6 pt-5 border-t border-slate-100 text-center">
+        <p class="text-xs text-slate-400">
+          *สถิติอ้างอิงเฉลี่ยจากกลุ่มผู้ป่วยที่ทำควบคู่กับการควบคุมสารอาหาร แคลอรี่ต่ำ และจัดวินัยตารางเวลาการออกกำลังกาย
+        </p>
+      </div>
+    </section>
+
+    <!-- หน้าต่างรายงานความคืบหน้า ชาร์ต และคำแนะนำการเวทเทรนนิ่ง (คอลัมน์ 8/12) -->
+    <section class="lg:col-span-8 flex flex-col gap-6">
+      
+      <!-- กล่องข้อมูลน้ำหนักที่จะต้องสลายสะสมเรียลไทม์ -->
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 md:p-6 grid grid-cols-1 sm:grid-cols-3 gap-6">
+        
+        <!-- ส่วนที่ 1: คาดการณ์น้ำหนักตัวที่เหลือ -->
+        <div class="flex flex-col justify-center border-b sm:border-b-0 sm:border-r border-slate-100 pb-4 sm:pb-0 sm:pr-4">
+          <span class="text-xs font-semibold text-slate-400 uppercase tracking-wider">น้ำหนักคาดการณ์เฉลี่ย</span>
+          <div class="flex items-baseline gap-1 mt-1">
+            <span id="display-est-weight" class="text-3xl font-extrabold text-slate-900 transition-all duration-300">71.0</span>
+            <span class="text-sm font-semibold text-slate-500 uppercase unit-text">kg</span>
+          </div>
+          <p class="text-xs text-emerald-600 mt-1 font-medium">
+            ณ สัปดาห์ที่ <span class="display-current-week">24</span> (ลดไป <span id="display-loss-percent">18.2</span>%)
+          </p>
+        </div>
+
+        <!-- ส่วนที่ 2: น้ำหนักตัวสะสมที่หายไปจริง -->
+        <div class="flex flex-col justify-center border-b sm:border-b-0 sm:border-r border-slate-100 pb-4 sm:pb-0 sm:pr-4">
+          <span class="text-xs font-semibold text-slate-400 uppercase tracking-wider">น้ำหนักที่สลายไปแล้ว</span>
+          <div class="flex items-baseline gap-1 mt-1">
+            <span id="display-total-lost" class="text-3xl font-extrabold text-emerald-600">-19.0</span>
+            <span class="text-sm font-semibold text-emerald-600 uppercase unit-text">kg</span>
+          </div>
+          <p class="text-xs text-slate-400 mt-1">
+            อิงจากน้ำหนักเริ่มเดิม <span id="display-start-weight">90</span> <span class="unit-text">kg</span>
+          </p>
+        </div>
+
+        <!-- ส่วนที่ 3: เปรียบเทียบสัดส่วนของเป้าหมาย -->
+        <div class="flex flex-col justify-center">
+          <span class="text-xs font-semibold text-slate-400 uppercase tracking-wider">เปรียบเทียบกับเป้าหมาย</span>
+          <div class="flex items-baseline gap-1 mt-1">
+            <span id="display-progress-to-target" class="text-3xl font-extrabold text-slate-800">100%</span>
+          </div>
+          <!-- แถบความสำเร็จของผลเป้าหมาย -->
+          <div class="w-full bg-slate-100 rounded-full h-2 mt-2 overflow-hidden">
+            <div id="progress-bar-inner" class="bg-gradient-to-r from-emerald-400 to-emerald-600 h-2 rounded-full custom-transition" style="width: 100%"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- แถบรายงานความก้าวหน้าตามเกณฑ์ช่วงเวลา Milestone ดั้งเดิมจาก ASDA -->
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 md:p-6">
+        <h3 class="text-sm font-bold text-slate-900 uppercase tracking-wider mb-3">
+          🎯 อัตราการลดน้ำหนักเฉลี่ยตามเป้าหมาย (Average Weight Loss Milestones)
+        </h3>
+        
+        <div id="milestone-container" class="grid grid-cols-2 md:grid-cols-6 gap-2 mb-6 text-center">
+          <div data-milestone="0" class="p-2.5 rounded-xl border transition-all duration-300 bg-slate-50 border-slate-200 text-slate-600">
+            <div class="text-[10px] font-bold opacity-80">สัปดาห์ 1-4</div>
+            <div class="text-lg font-black mt-0.5">-2%</div>
+          </div>
+          <div data-milestone="1" class="p-2.5 rounded-xl border transition-all duration-300 bg-slate-50 border-slate-200 text-slate-600">
+            <div class="text-[10px] font-bold opacity-80">สัปดาห์ 5-8</div>
+            <div class="text-lg font-black mt-0.5">-4%</div>
+          </div>
+          <div data-milestone="2" class="p-2.5 rounded-xl border transition-all duration-300 bg-slate-50 border-slate-200 text-slate-600">
+            <div class="text-[10px] font-bold opacity-80">สัปดาห์ 9-12</div>
+            <div class="text-lg font-black mt-0.5">-6%</div>
+          </div>
+          <div data-milestone="3" class="p-2.5 rounded-xl border transition-all duration-300 bg-slate-50 border-slate-200 text-slate-600">
+            <div class="text-[10px] font-bold opacity-80">สัปดาห์ 13-16</div>
+            <div class="text-lg font-black mt-0.5">-8%</div>
+          </div>
+          <div data-milestone="4" class="p-2.5 rounded-xl border transition-all duration-300 bg-slate-50 border-slate-200 text-slate-600">
+            <div class="text-[10px] font-bold opacity-80">สัปดาห์ 17-21</div>
+            <div class="text-lg font-black mt-0.5">-17%</div>
+          </div>
+          <div data-milestone="5" class="p-2.5 rounded-xl border transition-all duration-300 bg-slate-50 border-slate-200 text-slate-600">
+            <div class="text-[10px] font-bold opacity-80">สัปดาห์ 21+</div>
+            <div class="text-lg font-black mt-0.5">-21%</div>
+          </div>
+        </div>
+
+        <!-- แถบสไลเดอร์และปุ่มจำลองการเล่นช่วงสัปดาห์แบบอินเตอร์แอคทีฟ -->
+        <div class="bg-slate-50 rounded-xl p-4 border border-slate-100 flex flex-col md:flex-row items-center gap-4">
+          <button
+            id="play-pause-btn"
+            class="flex items-center gap-2 px-5 py-2.5 rounded-lg font-bold text-sm shadow-sm transition self-stretch md:self-auto justify-center bg-emerald-600 text-white hover:bg-emerald-700"
+          >
+            <!-- ไอคอนปุ่ม Play -->
+            <svg id="play-icon" class="w-4 h-4 fill-current" viewBox="0 0 24 24">
+              <path d="M8 5v14l11-7z" />
+            </svg>
+            <span id="play-btn-text">จำลองแนวโน้มสัปดาห์</span>
+          </button>
+
+          <div class="flex-1 w-full flex items-center gap-3">
+            <input 
+              type="range" 
+              id="week-slider"
+              min="0" 
+              max="72" 
+              value="24"
+              class="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-emerald-600 focus:outline-none"
+            />
+            <span class="text-sm font-extrabold text-emerald-800 bg-emerald-100/70 px-3 py-1.5 rounded-lg border border-emerald-200 min-w-[105px] text-center">
+              สัปดาห์ที่ <span class="display-current-week">24</span>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <!-- บอร์ดจำลองกราฟชาร์ต SVG บนแกนพิกัดเรียลไทม์ -->
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 md:p-6">
+        <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-6">
+          <div>
+            <h3 class="text-base font-bold text-slate-900">
+              เปรียบเทียบเส้นกราฟจากกลุ่มทดสอบทางคลินิก (STEP Trial)
+            </h3>
+            <p class="text-xs text-slate-500">
+              คลิกที่พิกัดบนจุดกราฟโดยตรง หรือลากแท่งควบคุมเพื่อเปรียบเทียบเชิงโต้ตอบ
+            </p>
+          </div>
+
+          <!-- ป้ายสัญญลักษณ์สีสายกราฟ -->
+          <div class="flex flex-wrap gap-x-4 gap-y-1.5">
+            <div class="flex items-center gap-1.5 text-xs font-medium">
+              <span class="w-3 h-3 rounded bg-amber-500 inline-block"></span>
+              <span class="text-slate-600">Placebo (-2.4%)</span>
+            </div>
+            <div class="flex items-center gap-1.5 text-xs font-medium">
+              <span class="w-3 h-3 rounded bg-emerald-500 inline-block"></span>
+              <span class="text-slate-600">2.4mg (-17.5%)</span>
+            </div>
+            <div class="flex items-center gap-1.5 text-xs font-medium">
+              <span class="w-3 h-3 rounded bg-slate-900 inline-block"></span>
+              <span class="text-slate-600">7.2mg (-21.0%)</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- หน้าต่างวาดกราฟเส้น SVG ของกลุ่ม STEP TRIAL -->
+        <div class="relative h-[250px] w-full mt-4 select-none">
+          
+          <!-- เส้นกริดอ้างอิงของเปอร์เซ็นต์ในชาร์ต -->
+          <div class="absolute inset-0 flex flex-col justify-between pointer-events-none">
+            <div class="w-full flex items-center gap-2 h-0"><span class="text-[10px] text-slate-400 font-semibold w-8 text-right">0%</span><div class="flex-1 border-t border-slate-100"></div></div>
+            <div class="w-full flex items-center gap-2 h-0"><span class="text-[10px] text-slate-400 font-semibold w-8 text-right">-5%</span><div class="flex-1 border-t border-slate-100"></div></div>
+            <div class="w-full flex items-center gap-2 h-0"><span class="text-[10px] text-slate-400 font-semibold w-8 text-right">-10%</span><div class="flex-1 border-t border-slate-100"></div></div>
+            <div class="w-full flex items-center gap-2 h-0"><span class="text-[10px] text-slate-400 font-semibold w-8 text-right">-15%</span><div class="flex-1 border-t border-slate-100"></div></div>
+            <div class="w-full flex items-center gap-2 h-0"><span class="text-[10px] text-slate-400 font-semibold w-8 text-right">-20%</span><div class="flex-1 border-t border-slate-100"></div></div>
+            <div class="w-full flex items-center gap-2 h-0"><span class="text-[10px] text-slate-400 font-semibold w-8 text-right">-25%</span><div class="flex-1 border-t border-slate-100"></div></div>
+          </div>
+
+          <!-- SVG Canvas ตัวกราฟ -->
+          <svg 
+            id="chart-svg"
+            class="absolute inset-0 w-full h-full pt-1.5 pb-2 pl-10 pr-4 cursor-pointer"
+            viewBox="0 0 100 100" 
+            preserveAspectRatio="none"
+          >
+            <!-- เส้นชาร์ต Placebo (เหลือง) -->
+            <path id="path-placebo" fill="none" stroke="#F59E0B" stroke-width="1" stroke-opacity="0.4" class="custom-transition" d=""></path>
+
+            <!-- เส้นชาร์ต Wegovy 2.4mg (เขียว) -->
+            <path id="path-wegovy24" fill="none" stroke="#10B981" stroke-width="1" stroke-opacity="0.4" class="custom-transition" d=""></path>
+
+            <!-- เส้นชาร์ต Wegovy 7.2mg (น้ำเงินเข้ม) -->
+            <path id="path-wegovy72" fill="none" stroke="#0F172A" stroke-width="2.2" stroke-opacity="1" class="custom-transition" d=""></path>
+
+            <!-- เส้นประควบคุมระบุสัปดาห์ในปัจจุบันบนแนวดิ่ง -->
+            <line id="indicator-line" x1="33.3" y1="0" x2="33.3" y2="100" stroke="#10B981" stroke-width="0.5" stroke-dasharray="1.5 1.5"></line>
+
+            <!-- วงกลมระบุตำแหน่งเปอร์เซ็นต์ปัจจุบันบนกราฟ -->
+            <circle id="indicator-circle" cx="33.3" cy="72" r="2.5" fill="#0F172A" stroke="#FFF" stroke-width="0.7"></circle>
+          </svg>
+
+          <!-- ตัวเลขระบุแกนสัปดาห์แนวนอน -->
+          <div class="absolute bottom-0 inset-x-0 pl-10 pr-4 flex justify-between pointer-events-none text-[10px] text-slate-400 font-bold">
+            <span>สัปดาห์ 0</span>
+            <span>สัปดาห์ 16</span>
+            <span>สัปดาห์ 32</span>
+            <span>สัปดาห์ 48</span>
+            <span>สัปดาห์ 64</span>
+            <span>สัปดาห์ 72</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- บอร์ดรายละเอียดความรู้โดสยาและคำแนะนำทางการแพทย์ (สไลด์อัปเดตอัตโนมัติ) -->
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 md:p-6 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
+        
+        <!-- ข้อมูลโดสของกระบอกปากกา Wegovy -->
+        <div class="md:col-span-4 flex flex-col items-center justify-center p-4 bg-slate-50 rounded-xl border border-slate-100 relative overflow-hidden">
+          <span class="text-[10px] font-extrabold uppercase tracking-wide text-slate-400 mb-2">
+            ขนาดเข็มยาที่รับในสัปดาห์นี้
+          </span>
+          <div class="w-16 h-16 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-800 mb-2 relative z-10">
+            <!-- ไอคอนเข็มฉีดยา SVG -->
+            <svg class="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z" />
+            </svg>
+          </div>
+          <span id="display-dose-value" class="text-2xl font-black text-slate-800 relative z-10">2.4 mg</span>
+          <span class="text-xs font-semibold text-emerald-600 mt-1 relative z-10">สัปดาห์ละ 1 ครั้ง</span>
+          <div class="absolute top-0 right-0 w-24 h-24 bg-emerald-50 rounded-full filter blur-xl transform translate-x-8 -translate-y-8 opacity-70"></div>
+        </div>
+
+        <!-- คำอธิบายความรู้สัปดาห์นั้น ๆ -->
+        <div class="md:col-span-8 space-y-3">
+          <h4 id="display-dose-title" class="text-base font-bold text-slate-900 flex items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block"></span>
+            เข้าสู่ขนาดยารักษามาตรฐาน (สัปดาห์ที่ 17 - 21)
+          </h4>
+          <p id="display-dose-desc" class="text-sm text-slate-600 leading-relaxed">
+            ขนาดการรักษามาตรฐานสูงสุดสำหรับผู้ป่วยส่วนใหญ่ (Maintenance Dose) ระดับยาจะคุมความหิวและตัดพฤติกรรมหิวโหยโหยหาอาหารหวานได้ดีเยี่ยม
+          </p>
+          
+          <div class="p-3 bg-emerald-50/50 rounded-xl border border-emerald-100/50 flex items-start gap-2.5">
+            <svg class="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
+            </svg>
+            <div class="text-xs text-slate-700 leading-relaxed">
+              <strong class="font-bold text-emerald-800">เปรียบเทียบผลลัพธ์ของกลุ่มการฉีดจริง: </strong>
+              ผู้เข้าร่วมกลุ่มที่ได้รับยาจริงจะมีแนวโน้มความหิวสงบ อิ่มเร็วขึ้นอย่างมีเสถียรภาพมากกว่ากลุ่มไม่ใช้ยาอย่างชัดเจน
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- บอร์ดคำอธิบายข้อควรทราบเรื่องโดสและการปรับเปลี่ยนพฤติกรรมของ Asda Doctor -->
+      <div class="bg-amber-50 rounded-2xl border border-amber-200 p-5 md:p-6 space-y-4">
+        <h4 class="text-base font-bold text-amber-900 flex items-center gap-2">
+          <!-- ไอคอน Warning SVG -->
+          <svg class="w-5 h-5 text-amber-700 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+          </svg>
+          ข้อควรทราบเกี่ยวกับการรักษาและขนาดของตัวยา
+        </h4>
+        <div class="text-xs text-amber-800 space-y-2.5 leading-relaxed">
+          <p>
+            <strong>⚠️ การเปลี่ยนแปลงปริมาณยา (Dosage):</strong> สถิติประสิทธิภาพสูงเฉลี่ย 21% ในคู่มือและแอปจำลองนี้ รวบรวมข้อมูลจากการทดสอบทดลองทางคลินิกที่ผู้ป่วย<strong>ค่อยๆ ไต่ระดับปรับเพิ่มจนถึงขนาดยาสูงสุด 7.2mg </strong>
+          </p>
+          <p>
+            หากแพทย์ประเมินให้คุณใช้ระดับเข็มที่ต่ำกว่า (เช่น แผนประคับประคอง 2.4mg ตลอดช่วง) ตัวเลขบนกราฟของคุณอาจแตกต่างไปจากนี้ แต่นั่น<strong>ไม่ได้หมายความว่าคุณจะไม่สามารถบรรลุเป้าหมายที่ลด 15% หรือมากกว่านั้นได้</strong>
+          </p>
+          <p>
+            <strong>🥗 กุญแจสู่ผลลัพธ์ที่ดีที่สุด (Lifestyle Changes):</strong> ผู้ป่วยที่มีพัฒนาการที่ดีในการทดลองนี้ ล้วนมีการปฏิบัติตนตามแผนลดแคลอรี่ ควบคุมอาหารอย่างสมดุล และออกกำลังกายสม่ำเสมอ ทางทีมแพทย์แนะนำอย่างยิ่งให้ปรับพฤติกรรมชีวิตในระยะยาว ซึ่งเป็นวินัยที่ดีที่สุดในการพยุงหุ่นหลังสิ้นสุดโปรแกรมยา
+          </p>
+        </div>
+      </div>
+
+      <!-- บอร์ดคำแนะนำการออกแบบโปรแกรมเวทเทรนนิ่ง (Weight Training) เพื่อสุขภาพ -->
+      <div class="bg-slate-900 text-white rounded-2xl shadow-md p-6 grid grid-cols-1 md:grid-cols-2 gap-6 border border-slate-800">
+        <div>
+          <h4 class="text-md font-bold text-emerald-400 mb-3 flex items-center gap-2">
+            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
+            </svg>
+            ทำไมต้องเน้น Weight Training ร่วมกับ Wegovy®?
+          </h4>
+          <p class="text-xs text-slate-300 leading-relaxed mb-4">
+            เมื่อน้ำหนักลดลงอย่างรวดเร็ว ร่างกายมีโอกาสดึงสลายเนื้อเยื่อโปรตีนในกล้ามเนื้อมาใช้เป็นพลังงาน การเล่นเวทเทรนนิ่งจึงเป็นสิ่งสำคัญที่สุด:
+          </p>
+          <ul class="space-y-2 text-xs text-slate-300">
+            <li class="flex items-start gap-2">
+              <span class="text-emerald-400 font-bold">•</span>
+              <span><strong>รักษาระบบเผาผลาญ (Metabolism Protection):</strong> การรักษามวลกล้ามเนื้อจะช่วยป้องกันสภาวะระบบเผาผลาญพัง ป้องกันการโยโย่ในอนาคต</span>
+            </li>
+            <li class="flex items-start gap-2">
+              <span class="text-emerald-400 font-bold">•</span>
+              <span><strong>รูปร่างกระชับ ไม่ย้วย (Tone & Tighten):</strong> ช่วยให้ผิวตึงและกระชับสัดส่วน ผิวไม่หย่อนคล้อยเมื่อไขมันสะสมใต้ผิวหนังสลายไปอย่างรวดเร็ว</span>
+            </li>
+            <li class="flex items-start gap-2">
+              <span class="text-emerald-400 font-bold">•</span>
+              <span><strong>ความแข็งแรงของกระดูก:</strong> กระตุ้นแรงต้านต่อข้อต่อ ช่วยเพิ่มความแข็งแกร่งของมวลกระดูกในระยะยาว</span>
+            </li>
+          </ul>
+        </div>
+
+        <div>
+          <h4 class="text-md font-bold text-emerald-400 mb-3 flex items-center gap-2">
+            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+            </svg>
+            คำแนะนำและตารางซ้อมที่เหมาะสม
+          </h4>
+          <p class="text-xs text-slate-300 leading-relaxed mb-3">
+            ซ้อมอย่างน้อย 3 วันต่อสัปดาห์ (วันเว้นวัน) เน้นกล้ามเนื้อมัดใหญ่เพื่อให้ร่างกายฟิตอย่างมีคุณภาพ:
+          </p>
+          
+          <div class="space-y-2.5 text-xs">
+            <div class="p-3 bg-slate-800 rounded-xl border border-slate-700">
+              <span class="block font-bold text-emerald-400 mb-0.5">🏋️‍♂️ ท่าซ้อมหลักเน้นกล้ามเนื้อมัดใหญ่ (Full-body)</span>
+              <span class="block text-slate-300">
+                เล่นท่าสควอช (Squats), ดันพื้น (Push-ups หรือ Bench Press), และท่าโหนหรือดึงข้อ (Rows) ท่าละ 3 เซ็ต เซ็ตละ 10-12 ครั้ง
+              </span>
+            </div>
+            <div class="p-3 bg-slate-800 rounded-xl border border-slate-700">
+              <span class="block font-bold text-emerald-400 mb-0.5">🔄 ค่อยๆ เพิ่มความท้าทาย (Progressive Overload)</span>
+              <span class="block text-slate-300">
+                เมื่อร่างกายปรับชิน ค่อยๆ เพิ่มน้ำหนักดัมเบลขึ้นทีละนิด หรือเกร็งกล้ามเนื้อให้นิ่งขึ้น เพื่อสร้างมวลกล้ามเนื้อให้ได้ประสิทธิภาพสูงสุด
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </section>
+
+  </main>
+
+  <!-- ส่วนแสดงสิทธิ์ท้ายเพจ (Footer) -->
+  <footer class="bg-slate-100 border-t border-slate-200 mt-10">
+    <div class="max-w-6xl mx-auto px-4 py-6 flex flex-col sm:flex-row justify-between items-center gap-4 text-xs text-slate-500">
+      <p>© 2026 ASDA Weight Loss Companion Interactive Tool. พัฒนาขึ้นโดยอ้างอิงข้อมูลทางสถิติและคลินิกการลดน้ำหนัก</p>
+      <div class="flex gap-4">
+        <a href="https://onlinedoctor.asda.com/uk/wegovy-weight-loss-timeline-week-by-week.html" target="_blank" rel="noreferrer" class="hover:text-emerald-600 underline">
+          ดูต้นฉบับข้อมูล Asda
+        </a>
+        <span>•</span>
+        <span class="text-slate-400">ตัวคำนวณจำลองนี้ไม่สามารถทดแทนการปรึกษาแพทย์โดยตรง</span>
+      </div>
     </div>
-  );
-}
+  </footer>
+
+  <!-- ตรรกะกระบวนการทำงานหลัก (Javascript) -->
+  <script>
+    // 1. ชุดฐานข้อมูลทางคลินิก (Clinical Trial Data)
+    const placeboData = [
+      { w: 0, p: 0 }, { w: 4, p: -0.8 }, { w: 8, p: -1.5 }, { w: 12, p: -2.0 },
+      { w: 16, p: -2.3 }, { w: 20, p: -2.8 }, { w: 24, p: -3.3 }, { w: 32, p: -3.8 },
+      { w: 40, p: -4.0 }, { w: 48, p: -4.0 }, { w: 56, p: -4.0 }, { w: 64, p: -3.9 }, { w: 72, p: -2.4 }
+    ];
+
+    const wegovy24Data = [
+      { w: 0, p: 0 }, { w: 4, p: -1.8 }, { w: 8, p: -3.5 }, { w: 12, p: -5.0 },
+      { w: 16, p: -7.0 }, { w: 20, p: -12.0 }, { w: 24, p: -13.5 }, { w: 32, p: -14.5 },
+      { w: 40, p: -15.5 }, { w: 48, p: -16.2 }, { w: 56, p: -16.8 }, { w: 64, p: -17.2 }, { w: 72, p: -17.5 }
+    ];
+
+    const wegovy72Data = [
+      { w: 0, p: 0 }, { w: 4, p: -2.0 }, { w: 8, p: -4.0 }, { w: 12, p: -6.0 },
+      { w: 16, p: -8.0 }, { w: 20, p: -17.0 }, { w: 24, p: -18.2 }, { w: 32, p: -19.2 },
+      { w: 40, p: -19.8 }, { w: 48, p: -20.3 }, { w: 56, p: -20.6 }, { w: 64, p: -20.8 }, { w: 72, p: -21.0 }
+    ];
+
+    // 2. ตัวแปรสำหรับรักษาสภาพ (State Variables)
+    const state = {
+      unit: 'kg',
+      startWeight: 90,
+      targetWeight: 71,
+      currentWeek: 24,
+      activePlan: 'wegovy72',
+      isPlaying: false,
+      animationInterval: null
+    };
+
+    // 3. ฟังก์ชันการคำนวณแนวโน้ม
+    function getInterpolatedValue(week, dataset) {
+      if (week <= 0) return 0;
+      if (week >= 72) return dataset[dataset.length - 1].p;
+      
+      for (let i = 0; i < dataset.length - 1; i++) {
+        const p1 = dataset[i];
+        const p2 = dataset[i + 1];
+        if (week >= p1.w && week <= p2.w) {
+          const ratio = (week - p1.w) / (p2.w - p1.w);
+          return p1.p + ratio * (p2.p - p1.p);
+        }
+      }
+      return 0;
+    }
+
+    function getDoseInfo(week) {
+      if (week <= 4) {
+        return {
+          dose: "0.25 mg",
+          title: "ช่วงเริ่มต้นปรับตัว (สัปดาห์ที่ 1 - 4)",
+          desc: "ขนาดเริ่มต้นสำหรับเตรียมความพร้อมให้ร่างกายปรับคุ้นเคยกับตัวยา เพื่อลดความเสี่ยงของการเกิดอาการข้างเคียง เช่น อาการคลื่นไส้พะอืดพะอม",
+          tips: "เน้นทานอาหารมื้อย่อย ๆ หลีกเลี่ยงอาหารมันจัดหรือของทอดเพื่อบรรเทาอาการไม่สบายท้องที่อาจเกิดขึ้น"
+        };
+      } else if (week <= 8) {
+        return {
+          dose: "0.5 mg",
+          title: "ปรับเพิ่มระดับยา (สัปดาห์ที่ 5 - 8)",
+          desc: "ร่างกายเริ่มปรับตัวเข้ากับยาได้ดีขึ้น หมอจะพิจารณาปรับระดับเป็น 0.5mg เพื่อเพิ่มประสิทธิภาพในการควบคุมความหิวสะสม",
+          tips: "เริ่มสังเกตพฤติกรรมความอิ่มที่เกิดขึ้นเร็วขึ้น ลดความต้องการทานจุกจิกระหว่างวันลงอย่างเห็นได้ชัด"
+        };
+      } else if (week <= 12) {
+        return {
+          dose: "1.0 mg",
+          title: "สร้างโมเมนตัมการลดน้ำหนัก (สัปดาห์ที่ 9 - 12)",
+          desc: "ก้าวเข้าสู่อัตราการเร่งเผาผลาญและความรู้สึกอิ่มอย่างยั่งยืน การปรับยาในสัปดาห์นี้จะช่วยเพิ่มพลังคุมความหิวอย่างเด่นชัด",
+          tips: "ออกกำลังกายเน้นแรงต้าน (Weight Training) เบาๆ เพื่อรักษาความแข็งแรงของข้อต่อและกล้ามเนื้อไปพร้อมกับน้ำหนักที่ลดลง"
+        };
+      } else if (week <= 16) {
+        return {
+          dose: "1.7 mg",
+          title: "ผลลัพธ์ต่อเนื่องและสุขภาพดีขึ้น (สัปดาห์ที่ 13 - 16)",
+          desc: "ขนาดรักษาก่อนระดับสูงสุด ร่างกายจะรู้สึกเบาสบาย อาการเหนื่อยง่ายจากการรับน้ำหนักมากจะเริ่มทุเลาและเคลื่อนไหวคล่องตัวขึ้น",
+          tips: "ดื่มน้ำสะอาดวันละ 2 ลิตรเป็นอย่างน้อยเพื่อลดโอกาสในการเกิดอาการท้องผูกจากการทำงานที่ช้าลงของกระเพาะ"
+        };
+      } else if (week <= 21) {
+        return {
+          dose: "2.4 mg",
+          title: "เข้าสู่ขนาดยารักษามาตรฐาน (สัปดาห์ที่ 17 - 21)",
+          desc: "ขนาดการรักษามาตรฐานสูงสุดสำหรับผู้ป่วยส่วนใหญ่ (Maintenance Dose) ระดับยาจะคุมความหิวและตัดพฤติกรรมหิวโหยโหยหาอาหารหวานได้ดีเยี่ยม",
+          tips: "หากน้ำหนักเริ่มลดลงในเกณฑ์ที่พึงพอใจและอาการคงที่ สามารถหารือแพทย์เพื่อคงขนาดยานี้ต่อเนื่องได้"
+        };
+      } else {
+        return {
+          dose: "7.2 mg / 2.4 mg",
+          title: "ขนาดยาระดับสูงสุดเพื่อคงน้ำหนัก (สัปดาห์ที่ 22+ ขึ้นไป)",
+          desc: "ในการทดลองทางคลินิก (STEP Trial) เมื่อเพิ่มขนาดสู่ยาระดับสูงสุด 7.2 mg (หรือใช้ปริมาณเข็มตามคำสั่งแพทย์เฉพาะทาง) จะช่วยผลักดันขีดจำกัดให้ร่างกายสามารถสลายไขมันสะสมต่อเนื่องไปได้จนถึงสัปดาห์ที่ 72 จนลดเฉลี่ยได้ถึง 21%",
+          tips: "สำหรับผู้ที่คงระดับยา 2.4mg ต่อเนื่อง แม้ผลลัพธ์อาจต่างออกไปบ้าง แต่สถิติชี้ว่ายังสามารถช่วยลดน้ำหนักได้มากกว่า 15% ได้อย่างปลอดภัยหากคุมไลฟ์สไตล์ได้ดี"
+        };
+      }
+    }
+
+    // อัตราการคํานวณสลับค่าหน่วย (Conversion)
+    function convertWeight(val, from, to) {
+      if (!val) return 0;
+      let kgVal = val;
+      if (from === 'lbs') kgVal = val / 2.20462;
+      if (from === 'st') kgVal = val * 6.35029;
+      
+      if (to === 'kg') return parseFloat((kgVal).toFixed(1));
+      if (to === 'lbs') return parseFloat((kgVal * 2.20462).toFixed(1));
+      if (to === 'st') return parseFloat((kgVal / 6.35029).toFixed(1));
+      return val;
+    }
+
+    // 4. การอัปเดตและแสดงผลข้อมูลส่วนติดต่อผู้ใช้งาน (UI Rendering)
+    function updateUI() {
+      // ดึงสัดส่วนเปอร์เซ็นต์ตามแผนยาที่กำลังเปิดใช้
+      let dataset = getActiveDataset();
+      const placeboLossPercent = getInterpolatedValue(state.currentWeek, placeboData);
+      const activeLossPercent = getInterpolatedValue(state.currentWeek, dataset);
+
+      // คาดเดาน้ำหนักสะสมและผลลัพธ์
+      const currentEstWeight = Math.max(0, state.startWeight * (1 + activeLossPercent / 100));
+      const totalWeightLost = state.startWeight - currentEstWeight;
+
+      // คำนวณความก้าวหน้าสู่เป้าหมายหุ่นฝัน
+      let progressToTarget = 100;
+      if (state.startWeight > state.targetWeight) {
+        progressToTarget = Math.min(100, Math.max(0, (totalWeightLost / (state.startWeight - state.targetWeight)) * 100));
+      }
+
+      // นำตัวเลขรายงานใส่ในบอร์ด UI
+      document.getElementById('display-est-weight').textContent = currentEstWeight.toFixed(1);
+      document.getElementById('display-loss-percent').textContent = Math.abs(activeLossPercent).toFixed(1);
+      document.getElementById('display-total-lost').textContent = `-${totalWeightLost.toFixed(1)}`;
+      document.getElementById('display-start-weight').textContent = state.startWeight;
+      document.getElementById('display-progress-to-target').textContent = `${progressToTarget.toFixed(0)}%`;
+      document.getElementById('progress-bar-inner').style.width = `${progressToTarget}%`;
+
+      // อัปเดตการแสดงตัวสัญลักษณ์ของหน่วยน้ำหนัก (kg/lbs/st) ทั่วหน้าจอ
+      document.querySelectorAll('.unit-text').forEach(el => el.textContent = state.unit);
+
+      // อัปเดตแสดงผลค่าหน่วยย่อยในวงเล็บข้างใต้ช่องกรอก
+      document.getElementById('start-weight-sub').textContent = getSubDisplayValue(state.startWeight);
+      document.getElementById('target-weight-sub').textContent = getSubDisplayValue(state.targetWeight);
+
+      // คำนวณความฝันคิดเป็นลดลงกี่ %
+      const targetReductionPercent = state.startWeight > 0 ? ((state.startWeight - state.targetWeight) / state.startWeight) * 100 : 0;
+      document.getElementById('target-reduction-percent').textContent = targetReductionPercent > 0 ? `-${targetReductionPercent.toFixed(1)}%` : '0%';
+      
+      const descEl = document.getElementById('target-reduction-desc');
+      if (targetReductionPercent > 0) {
+        if (targetReductionPercent <= 21.1) {
+          descEl.textContent = "✓ สอดคล้องและมีโอกาสเป็นไปได้สูงตามเกณฑ์เฉลี่ยผลลัพธ์ของกลุ่มทดสอบ 7.2mg (-21%)";
+          descEl.className = "text-[10px] text-slate-500 mt-1 leading-normal";
+        } else {
+          descEl.textContent = "⚠ ค่อนข้างสูงกว่าค่าเฉลี่ยทางคลินิกเฉลี่ย (-21%) แนะนำให้ปรึกษาแพทย์และจัดตารางเวทเทรนนิ่งอย่างจริงจัง";
+          descEl.className = "text-[10px] text-amber-600 font-semibold mt-1 leading-normal";
+        }
+      } else {
+        descEl.textContent = "ป้อนเป้าหมายเพื่อตรวจประเมินอัตราความสำเร็จ";
+      }
+
+      // ไฮไลท์การ์ดช่วงสัปดาห์ (Milestones)
+      const milestoneIndex = getActiveMilestoneIndex();
+      document.querySelectorAll('#milestone-container > div').forEach((card, idx) => {
+        if (idx === milestoneIndex) {
+          card.className = "p-2.5 rounded-xl border transition-all duration-300 bg-emerald-600 text-white border-emerald-600 shadow-sm scale-105";
+        } else {
+          card.className = "p-2.5 rounded-xl border transition-all duration-300 bg-slate-50 border-slate-200 text-slate-600";
+        }
+      });
+
+      // ดึงรายละเอียดขนาดเข็มยาและข้อมูลแนะนํา
+      const doseDetails = getDoseInfo(state.currentWeek);
+      document.getElementById('display-dose-value').textContent = doseDetails.dose;
+      document.getElementById('display-dose-title').textContent = doseDetails.title;
+      document.getElementById('display-dose-desc').textContent = doseDetails.desc;
+
+      // ขยับตัวชี้ควบคุมในสไลเดอร์และสัปดาห์
+      document.querySelectorAll('.display-current-week').forEach(el => el.textContent = state.currentWeek);
+      document.getElementById('week-slider').value = state.currentWeek;
+
+      // ประมวลความสว่างและการขยับจุด SVG
+      drawSvgLines();
+    }
+
+    function getActiveDataset() {
+      if (state.activePlan === 'placebo') return placeboData;
+      if (state.activePlan === 'wegovy24') return wegovy24Data;
+      return wegovy72Data;
+    }
+
+    function getActiveMilestoneIndex() {
+      if (state.currentWeek <= 4) return 0;
+      if (state.currentWeek <= 8) return 1;
+      if (state.currentWeek <= 12) return 2;
+      if (state.currentWeek <= 16) return 3;
+      if (state.currentWeek <= 21) return 4;
+      return 5;
+    }
+
+    function getSubDisplayValue(weightValue) {
+      if (state.unit === 'st') {
+        const kg = convertWeight(weightValue, 'st', 'kg');
+        const lbs = convertWeight(weightValue, 'st', 'lbs');
+        return `~ ${kg} kg / ${lbs} lbs`;
+      } else if (state.unit === 'lbs') {
+        const st = convertWeight(weightValue, 'lbs', 'st');
+        const kg = convertWeight(weightValue, 'lbs', 'kg');
+        return `~ ${st} st / ${kg} kg`;
+      } else {
+        const st = convertWeight(weightValue, 'kg', 'st');
+        const lbs = convertWeight(weightValue, 'kg', 'lbs');
+        return `~ ${st} st / ${lbs} lbs`;
+      }
+    }
+
+    // 5. คำนวณพิกัดและวาดรายละเอียด SVG Line Chart
+    function generateSvgPath(dataset) {
+      return dataset.map((pt, index) => {
+        const x = (pt.w / 72) * 100;
+        const y = (Math.abs(pt.p) / 25) * 100; // แปลง 0-25% คุมระดับเพดานความสูงของชาร์ต
+        return `${index === 0 ? 'M' : 'L'} ${x} ${y}`;
+      }).join(' ');
+    }
+
+    function drawSvgLines() {
+      document.getElementById('path-placebo').setAttribute('d', generateSvgPath(placeboData));
+      document.getElementById('path-wegovy24').setAttribute('d', generateSvgPath(wegovy24Data));
+      document.getElementById('path-wegovy72').setAttribute('d', generateSvgPath(wegovy72Data));
+
+      // ความทึบและการเรืองแสงเด่นชัดของเส้นหลักตามแผนดูแลรักษาที่ผู้ใช้คลิกเลือก
+      const isP = state.activePlan === 'placebo';
+      const isW24 = state.activePlan === 'wegovy24';
+      const isW72 = state.activePlan === 'wegovy72';
+
+      document.getElementById('path-placebo').setAttribute('stroke-width', isP ? '2.2' : '1');
+      document.getElementById('path-placebo').setAttribute('stroke-opacity', isP ? '1' : '0.4');
+
+      document.getElementById('path-wegovy24').setAttribute('stroke-width', isW24 ? '2.2' : '1');
+      document.getElementById('path-wegovy24').setAttribute('stroke-opacity', isW24 ? '1' : '0.4');
+
+      document.getElementById('path-wegovy72').setAttribute('stroke-width', isW72 ? '2.2' : '1');
+      document.getElementById('path-wegovy72').setAttribute('stroke-opacity', isW72 ? '1' : '0.4');
+
+      // ตําแหน่งตัวจับสแกนขีด Indicator
+      const activePercent = getInterpolatedValue(state.currentWeek, getActiveDataset());
+      const circleX = (state.currentWeek / 72) * 100;
+      const circleY = (Math.abs(activePercent) / 25) * 100;
+
+      const line = document.getElementById('indicator-line');
+      line.setAttribute('x1', circleX);
+      line.setAttribute('x2', circleX);
+
+      const circle = document.getElementById('indicator-circle');
+      circle.setAttribute('cx', circleX);
+      circle.setAttribute('cy', circleY);
+
+      const circleColor = isP ? '#F59E0B' : isW24 ? '#10B981' : '#0F172A';
+      circle.setAttribute('fill', circleColor);
+    }
+
+    // 6. การดักจับและทำรายการเหตุการณ์ (Event Handlers)
+    const startInput = document.getElementById('start-weight-input');
+    const targetInput = document.getElementById('target-weight-input');
+
+    startInput.addEventListener('input', (e) => {
+      state.startWeight = Math.max(0, parseFloat(e.target.value) || 0);
+      updateUI();
+    });
+
+    targetInput.addEventListener('input', (e) => {
+      state.targetWeight = Math.max(0, parseFloat(e.target.value) || 0);
+      updateUI();
+    });
+
+    // ปุ่มแนะนํากิโลเป้าหมายตามยอดนิยม (-21%)
+    document.getElementById('recommend-target-btn').addEventListener('click', () => {
+      const recommended = parseFloat((state.startWeight * 0.79).toFixed(1));
+      state.targetWeight = recommended;
+      targetInput.value = recommended;
+      updateUI();
+    });
+
+    // การตั้งสถานะปุ่มสลับหน่วยวัด
+    function setupUnitBtn(btnId, targetUnit) {
+      document.getElementById(btnId).addEventListener('click', () => {
+        if (state.unit === targetUnit) return;
+        
+        const convertedStart = convertWeight(state.startWeight, state.unit, targetUnit);
+        const convertedTarget = convertWeight(state.targetWeight, state.unit, targetUnit);
+        
+        state.startWeight = convertedStart;
+        state.targetWeight = convertedTarget;
+        state.unit = targetUnit;
+
+        startInput.value = convertedStart;
+        targetInput.value = convertedTarget;
+
+        // สลับไฮไลท์สีปุ่มหน่วย
+        document.querySelectorAll('[id^="unit-"]').forEach(btn => {
+          btn.className = "flex-1 md:flex-none px-3 py-1.5 text-xs font-bold rounded-lg transition uppercase text-slate-300 hover:bg-slate-800/50";
+        });
+        document.getElementById(btnId).className = "flex-1 md:flex-none px-3 py-1.5 text-xs font-bold rounded-lg transition uppercase bg-emerald-500 text-white shadow-sm";
+
+        updateUI();
+      });
+    }
+    setupUnitBtn('unit-kg-btn', 'kg');
+    setupUnitBtn('unit-lbs-btn', 'lbs');
+    setupUnitBtn('unit-st-btn', 'st');
+
+    // การสลับแผนยาเพื่อแสดงความสว่าง
+    function setupPlanBtn(btnId, targetPlan) {
+      document.getElementById(btnId).addEventListener('click', () => {
+        state.activePlan = targetPlan;
+
+        document.querySelectorAll('[id^="plan-"]').forEach(btn => {
+          btn.className = "w-full text-left p-3.5 rounded-xl border transition bg-white text-slate-700 hover:bg-slate-50 border-slate-200";
+        });
+
+        const activeBtn = document.getElementById(btnId);
+        if (targetPlan === 'wegovy72') {
+          activeBtn.className = "w-full text-left p-3.5 rounded-xl border transition bg-slate-900 text-white border-slate-900 shadow-md";
+        } else if (targetPlan === 'wegovy24') {
+          activeBtn.className = "w-full text-left p-3.5 rounded-xl border transition bg-emerald-50 text-emerald-900 border-emerald-400 shadow-sm";
+        } else {
+          activeBtn.className = "w-full text-left p-3.5 rounded-xl border transition bg-amber-50 text-amber-900 border-amber-400";
+        }
+
+        updateUI();
+      });
+    }
+    setupPlanBtn('plan-wegovy72-btn', 'wegovy72');
+    setupPlanBtn('plan-wegovy24-btn', 'wegovy24');
+    setupPlanBtn('plan-placebo-btn', 'placebo');
+
+    // การเลื่อนสไลเดอร์สัปดาห์ด้วยมือ
+    const slider = document.getElementById('week-slider');
+    slider.addEventListener('input', (e) => {
+      state.currentWeek = parseInt(e.target.value);
+      stopSimulation();
+      updateUI();
+    });
+
+    // ปุ่มเล่นจําลองเวลา (Play/Pause Simulation)
+    const playBtn = document.getElementById('play-pause-btn');
+    const playIcon = document.getElementById('play-icon');
+    const playBtnText = document.getElementById('play-btn-text');
+
+    playBtn.addEventListener('click', () => {
+      if (state.isPlaying) {
+        stopSimulation();
+      } else {
+        startSimulation();
+      }
+    });
+
+    function startSimulation() {
+      state.isPlaying = true;
+      playBtn.className = "flex items-center gap-2 px-5 py-2.5 rounded-lg font-bold text-sm shadow-sm transition self-stretch md:self-auto justify-center bg-rose-500 text-white hover:bg-rose-600";
+      playBtnText.textContent = "หยุดจำลองเวลา";
+      
+      // อัปเดตไอคอนเป็นสัญลักษณ์ Pause
+      playIcon.innerHTML = '<rect x="6" y="4" width="4" height="16" /><rect x="14" y="4" width="4" height="16" />';
+
+      if (state.currentWeek >= 72) {
+        state.currentWeek = 0;
+      }
+
+      state.animationInterval = setInterval(() => {
+        state.currentWeek += 1;
+        if (state.currentWeek >= 72) {
+          state.currentWeek = 72;
+          stopSimulation();
+        }
+        updateUI();
+      }, 150);
+    }
+
+    function stopSimulation() {
+      state.isPlaying = false;
+      playBtn.className = "flex items-center gap-2 px-5 py-2.5 rounded-lg font-bold text-sm shadow-sm transition self-stretch md:self-auto justify-center bg-emerald-600 text-white hover:bg-emerald-700";
+      playBtnText.textContent = "จำลองแนวโน้มสัปดาห์";
+      
+      // อัปเดตไอคอนกลับเป็นสัญลักษณ์ Play
+      playIcon.innerHTML = '<path d="M8 5v14l11-7z" />';
+
+      if (state.animationInterval) {
+        clearInterval(state.animationInterval);
+      }
+    }
+
+    // ฟังก์ชันตรวจการกดคลิกที่ตําแหน่งใด ๆ บนชาร์ตกราฟ SVG เพื่อสลับแท่งสัปดาห์โดยเร็ว
+    const chartSvg = document.getElementById('chart-svg');
+    chartSvg.addEventListener('click', (e) => {
+      const rect = chartSvg.getBoundingClientRect();
+      const paddingLeft = 40; // pl-10 (40px)
+      const paddingRight = 16; // pr-4 (16px)
+
+      const clickX = e.clientX - rect.left - paddingLeft;
+      const activeWidth = rect.width - paddingLeft - paddingRight;
+      const relativeX = Math.max(0, Math.min(1, clickX / activeWidth));
+
+      state.currentWeek = Math.round(relativeX * 72);
+      stopSimulation();
+      updateUI();
+    });
+
+    // เริ่มทำงานเมื่อเปิดเบราว์เซอร์ครั้งแรก
+    updateUI();
+  </script>
+</body>
+</html>
